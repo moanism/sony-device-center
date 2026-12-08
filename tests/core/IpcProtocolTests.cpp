@@ -2,6 +2,7 @@
 #include "sony/core/IpcProtocol.h"
 #include "sony/core/IpcServer.h"
 #include "sony/core/IpcClient.h"
+#include "sony/core/JsonProtocol.h"
 #include "sony/core/DeviceService.h"
 #include "sony/protocol/FrameCodec.h"
 #include "sony/transport/FakeTransport.h"
@@ -70,7 +71,68 @@ public:
     }
 };
 
+// Acknowledges every request and answers the legacy V1 auto power off
+// inquiry (F6 04) like a WH-1000XM4 set to "when taken off".
+class V1Xm4AckTransport : public FakeTransport {
+public:
+    size_t send(std::span<const std::byte> data) override {
+        size_t res = FakeTransport::send(data);
+        std::vector<uint8_t> bytes(data.size());
+        std::transform(data.begin(), data.end(), bytes.begin(), [](std::byte b) { return static_cast<uint8_t>(b); });
+        try {
+            auto frame = FrameCodec::decode(bytes);
+            if (frame.type != DataType::DataMdr || frame.payload.size() < 2) return res;
+            queueIncoming(FrameCodec::encode(SonyFrame{ .type = DataType::Ack, .sequence = frame.sequence }));
+            std::vector<uint8_t> reply;
+            if (frame.payload[0] == 0x10) reply = {0x11, 0x00, 70, 0x00};
+            else if (frame.payload[0] == 0x66) reply = {0x67, 0x02, 0x01, 0x02, 0x00, 0x00};
+            else if (frame.payload[0] == 0x56) reply = {0x57, 0x01, 0x00, 0x06, 10, 10, 10, 10, 10, 10};
+            else if (frame.payload[0] == 0xf6 && frame.payload[1] == 0x04) reply = {0xf7, 0x04, 0x01, 0x10, 0x00};
+            if (!reply.empty())
+                queueIncoming(FrameCodec::encode(SonyFrame{ .type = DataType::DataMdr, .sequence = _seq++, .payload = reply }));
+        } catch (...) {}
+        return res;
+    }
+
+private:
+    uint8_t _seq{0};
+};
+
 } // namespace
+
+TEST_CASE("WH-1000XM4 auto power off options over JSON and text IPC", "[core][ipc][v1]") {
+    using Json = JsonProtocol::Json;
+    auto transport = std::make_shared<V1Xm4AckTransport>();
+    DeviceService service(transport);
+    service.connect(DeviceAddress("11:22:33:44:55:66"), "WH-1000XM4");
+    REQUIRE(service.isConnected());
+
+    const auto caps = JsonProtocol::snapshot(service)["capabilities"];
+    CHECK(caps["autoPowerOff"] == true);
+    CHECK(caps["autoPowerOffOptions"] == Json::array({0, 5}));
+
+    auto call = [&](int index) {
+        return JsonProtocol::execute({{"version", JsonProtocol::Version}, {"id", 1},
+            {"method", "autoPowerOff"}, {"params", {{"index", index}}}}, service);
+    };
+    auto rejected = call(3);
+    CHECK(rejected["ok"] == false);
+    CHECK(rejected["error"]["code"] == "Unsupported");
+    auto accepted = call(5);
+    CHECK(accepted["ok"] == true);
+    CHECK(accepted["data"]["autoPowerOff"] == 5);
+
+    auto textRejected = IpcProtocol::execute(IpcProtocol::parseCommand("apo 2"), service);
+    CHECK_FALSE(textRejected.success);
+    CHECK(textRejected.message.find("not supported") != std::string::npos);
+    auto textAccepted = IpcProtocol::execute(IpcProtocol::parseCommand("apo 0"), service);
+    CHECK(textAccepted.success);
+    CHECK(service.snapshot()->autoPowerOff == 0);
+
+    auto info = IpcProtocol::execute(IpcProtocol::parseCommand("info"), service);
+    CHECK(info.data.find("Auto Power Off") != std::string::npos);
+    service.disconnect();
+}
 
 TEST_CASE("IpcProtocol parses CLI command strings", "[core][ipc]") {
     SECTION("devices command") {
@@ -260,6 +322,8 @@ TEST_CASE("IpcProtocol execution through DeviceService", "[core][ipc]") {
         auto apoResp = IpcProtocol::execute(IpcProtocol::parseCommand("apo 3"), service);
         CHECK(apoResp.success);
         CHECK(service.snapshot()->autoPowerOff == 3);
+        CHECK(JsonProtocol::snapshot(service)["capabilities"]["autoPowerOffOptions"]
+              == JsonProtocol::Json::array({0, 1, 2, 3, 4, 5}));
 
         service.disconnect();
         CHECK_FALSE(service.isConnected());

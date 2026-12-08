@@ -9,7 +9,9 @@ no hardware verification or release publication is implied by the automated test
 1. **Hardware acceptance and protocol gaps (#8–12).** Test reconnect, physical NC
    button changes, battery refresh, and commands on XM3/XM5 hardware. V1 battery,
    NC and EQ readback is decoded and verified on an XM4; the XM3 still needs a
-   re-test on the same path, and V1 DSEE / auto power-off remain unimplemented.
+   re-test on the same path, and V1 DSEE remains unimplemented. V1 auto
+   power-off (`F6/F8 04`, Off / when taken off) is wired but needs an XM4
+   readback and a check that the headset obeys the write.
    V1 Speak-to-Chat (XM4 Smart Talking Mode, `F6 05` plus config `FC 05`
    Standard timeout) is wired; hardware on a WH-1000XM4 confirmed enable and
    that a talking session closes after ~30s. The timeout picker is still a

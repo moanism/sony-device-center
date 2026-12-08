@@ -237,7 +237,7 @@ sonyctl eq get                  # Display current preset and 5-band EQ
 sonyctl eq bass-boost           # Switch to preset (bright, excited, vocal, bass-boost, etc.)
 sonyctl eq custom 5 0 1 2 1 0   # Custom Clear Bass (+5) and bands: 400Hz, 1kHz, 2.5kHz, 6.3kHz, 16kHz
 sonyctl dsee on                 # Enable DSEE audio upscaling
-sonyctl apo 3                   # Set Auto Power-Off preset (0=Off, 1=5m, 2=15m, 3=30m, 4=1h, 5=3h)
+sonyctl apo 3                   # Set Auto Power-Off (0=Off, 1=5m, 2=30m, 3=1h, 4=3h, 5=when taken off; WH-1000XM4: 0 or 5)
 
 # Standalone execution (stop sonyd first; only one Bluetooth owner is allowed)
 sonyctl --direct battery

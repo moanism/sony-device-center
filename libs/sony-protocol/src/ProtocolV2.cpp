@@ -8,24 +8,8 @@ namespace sony::protocol {
 using detail::clampEqValue;
 using detail::clampEqValueRaw;
 using detail::codecName;
-
-namespace {
-
-// Auto-power-off codes: 0=Off, 1=5min, 2=30min, 3=1h, 4=3h, 5=when-taken-off
-const std::pair<uint8_t, uint8_t> APO_CODES[] = {
-    { 0x11, 0x00 }, { 0x00, 0x00 }, { 0x01, 0x01 }, { 0x02, 0x02 }, { 0x03, 0x03 }, { 0x10, 0x00 }
-};
-
-int apoIndexFromCode(uint8_t c0, uint8_t c1) {
-    for (int i = 0; i < 6; i++) {
-        if (APO_CODES[i].first == c0 && APO_CODES[i].second == c1) {
-            return i;
-        }
-    }
-    return 0;
-}
-
-} // namespace
+using detail::kAutoPowerOffCodes;
+using detail::autoPowerOffIndexFromCode;
 
 ProtocolV2::ProtocolV2(SonyProtocolSession& session, bool tenBandEqualizer, NoiseControlLayout noiseControlLayout, bool detailedBattery)
     : _session(session), _tenBandEqualizer(tenBandEqualizer),
@@ -275,7 +259,10 @@ int ProtocolV2::getAutoPowerOff() {
         std::chrono::milliseconds(1000)
     );
     if (resp.payload.size() >= 4) {
-        return apoIndexFromCode(resp.payload[2], resp.payload[3]);
+        // An unrecognised pair used to read as Off; keep that for V2 so
+        // existing devices behave the same.
+        const int index = autoPowerOffIndexFromCode(resp.payload[2], resp.payload[3]);
+        return index < 0 ? 0 : index;
     }
     throw SonyException(SonyErrorCode::InvalidResponse, "Incomplete AutoPowerOff response");
 }
@@ -288,8 +275,8 @@ void ProtocolV2::setAutoPowerOff(int index) {
     std::vector<uint8_t> payload = {
         0x28,
         0x05,
-        APO_CODES[index].first,
-        APO_CODES[index].second
+        kAutoPowerOffCodes[index].first,
+        kAutoPowerOffCodes[index].second
     };
     _session.send(SonyFrame{ .type = DataType::DataMdr, .payload = std::move(payload) });
 }

@@ -105,6 +105,23 @@ private slots:
         QCOMPARE(controller.property("tenBandEqualizer"), QVariant(tenBand));
         QCOMPARE(controller.hasClearBass(), !tenBand);
     }
+    void autoPowerOffOptions_data() {
+        QTest::addColumn<QString>("model");
+        QTest::addColumn<QVariantList>("options");
+        QTest::newRow("WH-1000XM4") << QString("WH-1000XM4") << QVariantList{0, 5};
+        QTest::newRow("WH-1000XM5") << QString("WH-1000XM5") << QVariantList{0, 1, 2, 3, 4, 5};
+    }
+    void autoPowerOffOptions() {
+        QFETCH(QString, model);
+        QFETCH(QVariantList, options);
+        auto transport = std::make_shared<ReplyTransport>();
+        auto service = std::make_shared<core::DeviceService>(transport);
+        service->connect(transport::DeviceAddress("11:22:33:44:55:66"), model.toStdString());
+        DeviceCenterController controller(nullptr, service);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 2000);
+        QVERIFY(controller.hasAutoPowerOff());
+        QCOMPARE(controller.autoPowerOffOptions(), options);
+    }
     void failedActionPreservesConfirmedValue() {
         auto transport = std::make_shared<ReplyTransport>();
         auto service = std::make_shared<core::DeviceService>(transport);

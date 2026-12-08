@@ -200,6 +200,7 @@ IpcResponse IpcProtocol::execute(const IpcCommand& cmd, IDeviceService& service)
             if (caps.dsee) oss << "  DSEE\n";
             if (caps.speakToChat) oss << "  Speak-to-Chat\n";
             if (caps.adaptiveVolume) oss << "  Adaptive Volume\n";
+            if (caps.autoPowerOff) oss << "  Auto Power Off\n";
 
             resp.success = true;
             resp.message = dev->name();
@@ -355,8 +356,15 @@ IpcResponse IpcProtocol::execute(const IpcCommand& cmd, IDeviceService& service)
             int idx = 0;
             if (!cmd.args.empty()) {
                 try {
-                    idx = std::clamp(std::stoi(cmd.args[0]), 0, 5);
+                    idx = std::clamp(std::stoi(cmd.args[0]), 0, protocol::kAutoPowerOffCount - 1);
                 } catch (...) {}
+            }
+            if (!dev->capabilities().supportsAutoPowerOff(idx)) {
+                resp.success = false;
+                resp.message = dev->capabilities().autoPowerOff
+                    ? "Auto power off index " + std::to_string(idx) + " is not supported by this device"
+                    : "Auto power off is not supported by this device";
+                return resp;
             }
             dev->setAutoPowerOff(idx);
             resp.success = true;

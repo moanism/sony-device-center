@@ -1727,7 +1727,7 @@ ApplicationWindow {
                                     Text {
                                         textFormat: Text.PlainText
                                         Layout.fillWidth: true
-                                        text: "Shut down after idle or removal"
+                                        text: !controller.hasAutoPowerOff ? "Not supported" : "Shut down after idle or removal"
                                         color: window.txtFaint
                                         font.pixelSize: 11
                                         wrapMode: Text.WordWrap
@@ -1736,17 +1736,25 @@ ApplicationWindow {
 
                                 ComboBox {
                                     id: powerCombo
-                                    implicitWidth: 134
+                                    implicitWidth: 150
                                     implicitHeight: 38
-                                    model: ["Off", "5 Minutes", "15 Minutes", "30 Minutes", "1 Hour", "3 Hours"]
-                                    currentIndex: controller.featureStatus.autoPowerOff && controller.featureStatus.autoPowerOff.availability === "valid" ? controller.autoPowerOff : -1
+                                    // Labels are indexed by the protocol's auto power off value
+                                    // (0 off … 5 when taken off); the list shows only the values
+                                    // this model accepts (WH-1000XM4: Off / When Taken Off).
+                                    readonly property var labels: ["Off", "5 Minutes", "30 Minutes", "1 Hour", "3 Hours", "When Taken Off"]
+                                    readonly property var options: controller.autoPowerOffOptions
+                                    function selectedIndex() {
+                                        return controller.featureStatus.autoPowerOff && controller.featureStatus.autoPowerOff.availability === "valid"
+                                            ? options.indexOf(controller.autoPowerOff) : -1
+                                    }
+                                    enabled: controller.hasAutoPowerOff && controller.connected
+                                    model: options.map(function(value) { return labels[value] })
+                                    currentIndex: selectedIndex()
                                     Connections {
                                         target: controller
-                                        function onStateChanged() { powerCombo.currentIndex = Qt.binding(function() {
-                                            return controller.featureStatus.autoPowerOff && controller.featureStatus.autoPowerOff.availability === "valid" ? controller.autoPowerOff : -1
-                                        }) }
+                                        function onStateChanged() { powerCombo.currentIndex = Qt.binding(function() { return powerCombo.selectedIndex() }) }
                                     }
-                                    onActivated: controller.setAutoPowerOff(index)
+                                    onActivated: function(index) { controller.setAutoPowerOff(powerCombo.options[index]) }
 
                                     background: Rectangle {
                                         radius: 11

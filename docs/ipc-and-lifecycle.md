@@ -97,9 +97,10 @@ errors preserve `SonyErrorCode` names. No automatic retry of a failed write occu
 | `ambient` | level: 1–20, optional focusOnVoice | State after acknowledged write |
 | `eqPreset` | preset: supported numeric code | State after acknowledged write |
 | `eqCustom` | clearBass: −10–10, bands: five integers −10–10 | State after acknowledged write |
-| `autoPowerOff` | index: 0–5 | State after acknowledged write |
+| `autoPowerOff` | index: 0 off, 1 5 min, 2 30 min, 3 1 h, 4 3 h, 5 when taken off; must be in `capabilities.autoPowerOffOptions` | State after acknowledged write |
 
-Snapshots include connection state, selected address/model, profile capabilities,
+Snapshots include connection state, selected address/model, profile capabilities
+(including `autoPowerOffOptions`, the indices the model accepts; WH-1000XM4: `[0, 5]`),
 battery main/left/right/case and charging, noise mode/level/voice focus, EQ preset and
 bands, audio settings, codec, and firmware. Per-feature metadata records
 `availability` (`unknown`, `unsupported`, `valid`, `stale`), `lastSuccessMs` (Unix

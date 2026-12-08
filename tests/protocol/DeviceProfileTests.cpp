@@ -58,6 +58,13 @@ TEST_CASE("DeviceProfileRegistry: provides immediate capabilities for known mode
         REQUIRE(profile->capabilities.adaptiveVolume == false);
         REQUIRE(profile->capabilities.wearSensor == true);
         REQUIRE(profile->capabilities.multipoint == true);
+        // Only a "when taken off" switch, no timed choices.
+        REQUIRE(profile->capabilities.autoPowerOff == true);
+        REQUIRE(profile->capabilities.supportsAutoPowerOff(static_cast<int>(AutoPowerOff::Off)));
+        REQUIRE(profile->capabilities.supportsAutoPowerOff(static_cast<int>(AutoPowerOff::WhenTakenOff)));
+        for (auto option : {AutoPowerOff::After5Minutes, AutoPowerOff::After30Minutes,
+                            AutoPowerOff::After1Hour, AutoPowerOff::After3Hours})
+            REQUIRE_FALSE(profile->capabilities.supportsAutoPowerOff(static_cast<int>(option)));
     }
 
     SECTION("WH-1000XM5 (V2)")
@@ -76,6 +83,8 @@ TEST_CASE("DeviceProfileRegistry: provides immediate capabilities for known mode
         REQUIRE(profile->capabilities.speakToChat == true);
         REQUIRE(profile->capabilities.adaptiveVolume == true);
         REQUIRE(profile->capabilities.autoPowerOff == true);
+        for (int i = 0; i < kAutoPowerOffCount; ++i)
+            REQUIRE(profile->capabilities.supportsAutoPowerOff(i));
         REQUIRE(profile->capabilities.firmwareInfo == true);
         REQUIRE(profile->capabilities.codecInfo == true);
     }

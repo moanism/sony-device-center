@@ -11,6 +11,13 @@ int integer(const Json& params, const char* name, int lo, int hi) {
         throw std::invalid_argument(std::string(name) + " is out of range");
     return v.get<int>();
 }
+// Option indices (protocol::AutoPowerOff) the device accepts, in order.
+Json autoPowerOffOptions(const protocol::DeviceCapabilities& c) {
+    Json options = Json::array();
+    for (int i = 0; i < protocol::kAutoPowerOffCount; ++i)
+        if (c.supportsAutoPowerOff(i)) options.push_back(i);
+    return options;
+}
 void supported(bool yes) { if (!yes) throw SonyException(SonyErrorCode::Unsupported, "Feature not supported by this device"); }
 }
 Json JsonProtocol::snapshot(IDeviceService& service) {
@@ -30,7 +37,8 @@ Json JsonProtocol::snapshot(IDeviceService& service) {
         {"capabilities", {{"anc", c.noiseCancelling}, {"ambient", c.ambientSound}, {"focusOnVoice", c.focusOnVoice},
             {"equalizer", c.equalizer}, {"clearBass", c.clearBass}, {"tenBandEqualizer", c.tenBandEqualizer},
             {"dsee", c.dsee}, {"battery", c.battery},
-            {"speakToChat", c.speakToChat}, {"adaptiveVolume", c.adaptiveVolume}, {"autoPowerOff", c.autoPowerOff}}},
+            {"speakToChat", c.speakToChat}, {"adaptiveVolume", c.adaptiveVolume}, {"autoPowerOff", c.autoPowerOff},
+            {"autoPowerOffOptions", autoPowerOffOptions(c)}}},
         {"features", features},
         {"battery", {{"main", optional(s->battery.main)}, {"left", optional(s->battery.left)}, {"right", optional(s->battery.right)},
             {"case", optional(s->battery.caseBattery)}, {"charging", s->battery.charging}}},
@@ -106,7 +114,7 @@ Json JsonProtocol::execute(const Json& request, IDeviceService& service) {
             } else if (method == "dsee") { supported(c.dsee); dev->setDsee(params.at("enabled").get<bool>()); }
             else if (method == "speakToChat") { supported(c.speakToChat); dev->setSpeakToChat(params.at("enabled").get<bool>()); }
             else if (method == "adaptiveVolume") { supported(c.adaptiveVolume); dev->setAdaptiveVolume(params.at("enabled").get<bool>()); }
-            else if (method == "autoPowerOff") { supported(c.autoPowerOff); dev->setAutoPowerOff(integer(params, "index", 0, 5)); }
+            else if (method == "autoPowerOff") { supported(c.autoPowerOff); dev->setAutoPowerOff(integer(params, "index", 0, protocol::kAutoPowerOffCount - 1)); }
             else throw std::invalid_argument("Unknown method: " + method);
             data = snapshot(service);
         }

@@ -313,6 +313,11 @@ void SonyDevice::setDsee(bool enabled) {
 
 void SonyDevice::setAutoPowerOff(int index) {
     if (!_protocol) return;
+    // Each model accepts only some options (WH-1000XM4: Off / when taken
+    // off). Refuse the rest instead of writing a code the headset may ignore.
+    if (!_capabilities.supportsAutoPowerOff(index))
+        throw SonyException(SonyErrorCode::Unsupported,
+                            "Auto power off option " + std::to_string(index) + " is not supported by this device");
     _protocol->setAutoPowerOff(index);
     {
         std::lock_guard lock(_stateMutex);

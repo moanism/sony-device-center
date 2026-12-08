@@ -52,6 +52,10 @@ class DeviceCenterController : public QObject {
     Q_PROPERTY(bool hasDsee READ hasDsee NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool hasSpeakToChat READ hasSpeakToChat NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool hasAdaptiveVolume READ hasAdaptiveVolume NOTIFY capabilitiesChanged)
+    Q_PROPERTY(bool hasAutoPowerOff READ hasAutoPowerOff NOTIFY capabilitiesChanged)
+    // Auto power off indices the device accepts (0 off, 1 5min, 2 30min,
+    // 3 1h, 4 3h, 5 when taken off). Older daemons omit it: all six.
+    Q_PROPERTY(QVariantList autoPowerOffOptions READ autoPowerOffOptions NOTIFY capabilitiesChanged)
 
     Q_PROPERTY(QVariantList pairedDevices READ pairedDevices NOTIFY pairedDevicesChanged)
 
@@ -99,6 +103,8 @@ public:
     [[nodiscard]] bool hasDsee() const;
     [[nodiscard]] bool hasSpeakToChat() const;
     [[nodiscard]] bool hasAdaptiveVolume() const;
+    [[nodiscard]] bool hasAutoPowerOff() const;
+    [[nodiscard]] QVariantList autoPowerOffOptions() const;
 
     [[nodiscard]] QVariantList pairedDevices() const;
 

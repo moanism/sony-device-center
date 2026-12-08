@@ -44,6 +44,10 @@ const std::vector<DeviceProfile>& getStaticProfiles() {
         // Battery, EQ + Clear Bass, firmware and codec readback verified on
         // hardware (firmware 3.0.1) over the legacy V1 opcodes. Speak-to-Chat is
         // Smart Talking Mode (F6 05), not the V2 subtype 0x0c.
+        // Auto power off answers on F6 04 (see docs/device-matrix.md). The
+        // XM4 only has a "turn off when taken off" switch, not the timed
+        // choices, so only Off and WhenTakenOff are offered. The reply layout
+        // and the accepted codes still need a hardware readback to confirm.
         DeviceProfile{
             .model = SonyModel::WH1000XM4,
             .protocol = SonyProtocolVersion::V1,
@@ -59,7 +63,9 @@ const std::vector<DeviceProfile>& getStaticProfiles() {
                 .dsee = false,
                 .speakToChat = true,
                 .adaptiveVolume = false,
-                .autoPowerOff = false,
+                .autoPowerOff = true,
+                .autoPowerOffOptions = static_cast<uint8_t>(
+                    autoPowerOffBit(AutoPowerOff::Off) | autoPowerOffBit(AutoPowerOff::WhenTakenOff)),
                 .firmwareInfo = true,
                 .codecInfo = true,
                 .wearSensor = true,

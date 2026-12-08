@@ -84,6 +84,53 @@ private:
     uint8_t _respSeq{0};
 };
 
+// Answers the legacy V1 inquiries a WH-1000XM4 receives, keyed on the
+// opcode and inquired type, so a V1 connect does not sit through timeouts.
+// The auto power off reply reports "when taken off" (F7 04 01 10 00).
+class V1Xm4FakeTransport : public FakeTransport {
+public:
+    size_t send(std::span<const std::byte> data) override {
+        size_t res = FakeTransport::send(data);
+        std::vector<uint8_t> bytes(data.size());
+        std::transform(data.begin(), data.end(), bytes.begin(), [](std::byte b) {
+            return static_cast<uint8_t>(b);
+        });
+        try {
+            auto frame = FrameCodec::decode(bytes);
+            if (frame.type != DataType::DataMdr || frame.payload.size() < 2) return res;
+            queueIncoming(FrameCodec::encode(SonyFrame{ .type = DataType::Ack, .sequence = frame.sequence }));
+            std::vector<uint8_t> reply;
+            const auto op = frame.payload[0], type = frame.payload[1];
+            if (op == 0x10 && type == 0x00) reply = {0x11, 0x00, 70, 0x00};
+            else if (op == 0x66 && type == 0x02) reply = {0x67, 0x02, 0x01, 0x02, 0x00, 0x00};
+            else if (op == 0x56 && type == 0x01) reply = {0x57, 0x01, 0x00, 0x06, 10, 10, 10, 10, 10, 10};
+            else if (op == 0xf6 && type == 0x04) reply = {0xf7, 0x04, 0x01, 0x10, 0x00};
+            if (!reply.empty())
+                queueIncoming(FrameCodec::encode(SonyFrame{ .type = DataType::DataMdr, .sequence = _respSeq++, .payload = reply }));
+        } catch (...) {}
+        return res;
+    }
+
+private:
+    uint8_t _respSeq{0};
+};
+
+size_t dataFrameCount(const FakeTransport& fake) {
+    size_t count = 0;
+    for (const auto& frameBytes : fake.sentFrames())
+        if (FrameCodec::decode(frameBytes).type == DataType::DataMdr) ++count;
+    return count;
+}
+
+std::vector<uint8_t> lastDataPayload(const FakeTransport& fake) {
+    std::vector<uint8_t> last;
+    for (const auto& frameBytes : fake.sentFrames()) {
+        auto decoded = FrameCodec::decode(frameBytes);
+        if (decoded.type == DataType::DataMdr) last = decoded.payload;
+    }
+    return last;
+}
+
 } // namespace
 
 TEST_CASE("SonyDevice lifecycle and profile identification", "[core][device]") {
@@ -218,5 +265,43 @@ TEST_CASE("SonyDevice unsolicited notification dispatch", "[core][device]") {
     CHECK(batteryLevel.load() == 88);
     CHECK(dev.snapshot()->battery.main.value_or(-1) == 88);
 
+    dev.disconnect();
+}
+
+TEST_CASE("SonyDevice WH-1000XM4 auto power off over V1", "[core][device][v1]") {
+    auto transport = std::make_shared<V1Xm4FakeTransport>();
+    SonyDevice dev(transport, SonyProtocolVersion::V1);
+    dev.connect(DeviceAddress("11:22:33:44:55:66"), "WH-1000XM4");
+    REQUIRE(dev.isConnected());
+    REQUIRE(dev.capabilities().autoPowerOff);
+    CHECK(dev.snapshot()->features.at("autoPowerOff").availability == "unknown");
+
+    SECTION("the periodic refresh reads the setting back") {
+        for (int i = 0; i < 8; ++i) dev.refreshSettingsStep();
+        CHECK(dev.snapshot()->features.at("autoPowerOff").availability == "valid");
+        CHECK(dev.snapshot()->autoPowerOff == static_cast<int>(AutoPowerOff::WhenTakenOff));
+    }
+
+    SECTION("only Off and when taken off are written") {
+        const auto sentBefore = dataFrameCount(*transport);
+        for (int index : {-1, 1, 2, 3, 4, 6})
+            CHECK_THROWS_AS(dev.setAutoPowerOff(index), SonyException);
+        CHECK(dataFrameCount(*transport) == sentBefore);
+
+        dev.setAutoPowerOff(static_cast<int>(AutoPowerOff::WhenTakenOff));
+        CHECK(lastDataPayload(*transport) == std::vector<uint8_t>{0xf8, 0x04, 0x01, 0x10, 0x00});
+        CHECK(dev.snapshot()->autoPowerOff == 5);
+
+        dev.setAutoPowerOff(static_cast<int>(AutoPowerOff::Off));
+        CHECK(lastDataPayload(*transport) == std::vector<uint8_t>{0xf8, 0x04, 0x01, 0x11, 0x00});
+        CHECK(dev.snapshot()->autoPowerOff == 0);
+    }
+
+    // V1 opcode 0x22 is POWER OFF; none of this may emit it.
+    for (const auto& frameBytes : transport->sentFrames()) {
+        auto decoded = FrameCodec::decode(frameBytes);
+        if (decoded.type == DataType::DataMdr && !decoded.payload.empty())
+            CHECK(decoded.payload[0] != 0x22);
+    }
     dev.disconnect();
 }

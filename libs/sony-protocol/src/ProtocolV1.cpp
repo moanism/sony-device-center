@@ -3,6 +3,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
+#include <string>
+#include <vector>
 
 // Byte layouts below match Client/CommandSerializer.cpp (the legacy client,
 // exercised on WH-1000XM3 hardware for years) and Gadgetbridge's
@@ -15,7 +18,9 @@
 namespace sony::protocol {
 
 using detail::clampEqValue;
+using detail::autoPowerOffIndexFromCode;
 using detail::codecName;
+using detail::kAutoPowerOffCodes;
 
 namespace {
 
@@ -29,6 +34,8 @@ constexpr uint8_t kSpeakToChatConfigSet = 0xfc;
 constexpr uint8_t kSpeakToChatSensitivityAuto = 0x00;
 constexpr uint8_t kSpeakToChatVoiceFocusOff = 0x00;
 constexpr uint8_t kSpeakToChatTimeoutStandard = 0x01;  // ~30s; 0x03 is "do not close"
+constexpr uint8_t kAutoPowerOffInquired = 0x04;  // AUTOMATIC_POWER_OFF
+constexpr uint8_t kAutoPowerOffParam = 0x01;
 
 constexpr uint8_t kEffectOff = 0x00;
 constexpr uint8_t kEffectAdjustmentCompletion = 0x11;
@@ -37,6 +44,17 @@ constexpr uint8_t kDualSingleOff = 0x00;   // ambient sound passthrough
 constexpr uint8_t kDualSingleDual = 0x02;  // noise cancelling
 
 constexpr auto kTimeout = std::chrono::milliseconds(1000);
+
+std::string hexBytes(const std::vector<uint8_t>& bytes) {
+    static constexpr char kDigits[] = "0123456789abcdef";
+    std::string out;
+    for (auto b : bytes) {
+        if (!out.empty()) out.push_back(' ');
+        out.push_back(kDigits[b >> 4]);
+        out.push_back(kDigits[b & 0x0f]);
+    }
+    return out;
+}
 
 } // namespace
 
@@ -246,11 +264,40 @@ std::string ProtocolV1::getCodec() {
 }
 
 int ProtocolV1::getAutoPowerOff() {
-    throw SonyException(SonyErrorCode::Unsupported, "Auto Power Off is not supported on Protocol V1");
+    // GET f6 04 -> RET f7 04 <type> <c0> <c1>
+    // Same F6/F7/F8 family as Smart Talking Mode, with the code pair after a
+    // type byte (Gadgetbridge SonyProtocolImplV1). A WH-1000XM4 is known to
+    // answer F6 04; the exact reply bytes have not been captured here yet.
+    // An unknown pair is an error, not "Off", so the UI shows unknown instead
+    // of a guess.
+    auto resp = _session.sendAndAwaitResponse(
+        SonyFrame{ .type = DataType::DataMdr, .payload = {0xf6, kAutoPowerOffInquired} },
+        0xf7,
+        kAutoPowerOffInquired,
+        kTimeout
+    );
+    if (resp.payload.size() < 5 || resp.payload[1] != kAutoPowerOffInquired)
+        throw SonyException(SonyErrorCode::InvalidResponse,
+                            "Incomplete AutoPowerOff response: " + hexBytes(resp.payload));
+    const int index = autoPowerOffIndexFromCode(resp.payload[3], resp.payload[4]);
+    if (index < 0)
+        throw SonyException(SonyErrorCode::InvalidResponse,
+                            "Unknown AutoPowerOff code: " + hexBytes(resp.payload));
+    return index;
 }
 
-void ProtocolV1::setAutoPowerOff(int /*index*/) {
-    throw SonyException(SonyErrorCode::Unsupported, "Auto Power Off is not supported on Protocol V1");
+void ProtocolV1::setAutoPowerOff(int index) {
+    // SET f8 04 01 <c0> <c1>
+    if (index < 0 || index >= static_cast<int>(std::size(kAutoPowerOffCodes)))
+        throw SonyException(SonyErrorCode::Unsupported, "Unknown AutoPowerOff option");
+    std::vector<uint8_t> payload = {
+        0xf8,
+        kAutoPowerOffInquired,
+        kAutoPowerOffParam,
+        kAutoPowerOffCodes[index].first,
+        kAutoPowerOffCodes[index].second
+    };
+    _session.send(SonyFrame{ .type = DataType::DataMdr, .payload = std::move(payload) });
 }
 
 bool ProtocolV1::getSpeakToChat() {

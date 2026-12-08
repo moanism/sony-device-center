@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include "sony/protocol/ProtocolV1.h"
+#include "sony/protocol/DeviceProfile.h"
 #include "sony/protocol/FrameCodec.h"
 #include "sony/transport/FakeTransport.h"
 #include "ReplyingFakeTransport.h"
@@ -341,6 +342,74 @@ TEST_CASE("ProtocolV1: unsupported features throw Unsupported", "[protocol][v1]"
     REQUIRE_THROWS_AS(v1.getDsee(), SonyException);
     REQUIRE_THROWS_AS(v1.setDsee(true), SonyException);
     REQUIRE_THROWS_AS(v1.getAdaptiveVolume(), SonyException);
-    REQUIRE_THROWS_AS(v1.getAutoPowerOff(), SonyException);
     REQUIRE(fake.sentCount() == 0);
+}
+
+TEST_CASE("ProtocolV1: auto power off uses F6/F7/F8 subtype 0x04", "[protocol][v1]")
+{
+    SECTION("GET sends f6 04 and decodes the code pair after the type byte")
+    {
+        FakeTransport fake;
+        SonyProtocolSession session(&fake);
+        session.connect("11:22:33:44:55:66");
+        ProtocolV1 v1(session);
+
+        queueReply(fake, {0xf7, 0x04, 0x01, 0x10, 0x00});
+        REQUIRE(v1.getAutoPowerOff() == static_cast<int>(AutoPowerOff::WhenTakenOff));
+        REQUIRE(firstRequestPayload(fake) == std::vector<uint8_t>{0xf6, 0x04});
+    }
+
+    SECTION("GET decodes Off")
+    {
+        FakeTransport fake;
+        SonyProtocolSession session(&fake);
+        session.connect("11:22:33:44:55:66");
+        ProtocolV1 v1(session);
+
+        queueReply(fake, {0xf7, 0x04, 0x01, 0x11, 0x00});
+        REQUIRE(v1.getAutoPowerOff() == static_cast<int>(AutoPowerOff::Off));
+    }
+
+    SECTION("GET rejects a truncated reply instead of guessing")
+    {
+        FakeTransport fake;
+        SonyProtocolSession session(&fake);
+        session.connect("11:22:33:44:55:66");
+        ProtocolV1 v1(session);
+
+        queueReply(fake, {0xf7, 0x04, 0x01, 0x10});
+        REQUIRE_THROWS_AS(v1.getAutoPowerOff(), SonyException);
+    }
+
+    SECTION("GET rejects an unknown code pair instead of reporting Off")
+    {
+        FakeTransport fake;
+        SonyProtocolSession session(&fake);
+        session.connect("11:22:33:44:55:66");
+        ProtocolV1 v1(session);
+
+        queueReply(fake, {0xf7, 0x04, 0x01, 0x7f, 0x7f});
+        REQUIRE_THROWS_AS(v1.getAutoPowerOff(), SonyException);
+    }
+
+    SECTION("SET writes f8 04 01 <c0> <c1> and refuses unknown indices")
+    {
+        ReplyingFakeTransport fake;
+        SonyProtocolSession session(&fake);
+        session.connect("11:22:33:44:55:66");
+        ProtocolV1 v1(session);
+
+        fake.queueReply({ SonyFrame{ .type = DataType::Ack, .sequence = 0 } });
+        v1.setAutoPowerOff(static_cast<int>(AutoPowerOff::WhenTakenOff));
+        fake.queueReply({ SonyFrame{ .type = DataType::Ack, .sequence = 1 } });
+        v1.setAutoPowerOff(static_cast<int>(AutoPowerOff::Off));
+        REQUIRE(dataRequestPayloads(fake) == std::vector<std::vector<uint8_t>>{
+            {0xf8, 0x04, 0x01, 0x10, 0x00},
+            {0xf8, 0x04, 0x01, 0x11, 0x00},
+        });
+
+        REQUIRE_THROWS_AS(v1.setAutoPowerOff(-1), SonyException);
+        REQUIRE_THROWS_AS(v1.setAutoPowerOff(6), SonyException);
+        REQUIRE(dataRequestPayloads(fake).size() == 2);
+    }
 }

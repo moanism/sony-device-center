@@ -33,6 +33,27 @@ enum class SonyModel
 
 enum class NoiseControlLayout : uint8_t { Standard = 0x17, Wf1000Xm4 = 0x15, Wh1000Xm6 = 0x19 };
 
+// Auto power off setting, shared by every protocol layer, the JSON/text IPC
+// and the GUI. The value is the index sent over IPC and stored in
+// DeviceState::autoPowerOff; each protocol maps it to its own byte code.
+enum class AutoPowerOff : int
+{
+    Off = 0,
+    After5Minutes = 1,
+    After30Minutes = 2,
+    After1Hour = 3,
+    After3Hours = 4,
+    WhenTakenOff = 5
+};
+
+inline constexpr int kAutoPowerOffCount = 6;
+
+[[nodiscard]] constexpr uint8_t autoPowerOffBit(AutoPowerOff option) noexcept {
+    return static_cast<uint8_t>(1u << static_cast<int>(option));
+}
+
+inline constexpr uint8_t kAllAutoPowerOffOptions = 0x3f;
+
 struct DeviceCapabilities
 {
     bool battery = false;
@@ -58,6 +79,15 @@ struct DeviceCapabilities
     bool adaptiveVolume = false;
 
     bool autoPowerOff = false;
+    // Bitmask of AutoPowerOff options the model accepts (bit i = option i).
+    // Only meaningful when autoPowerOff is true. The GUI offers only these,
+    // and the device service rejects anything else before it is sent.
+    uint8_t autoPowerOffOptions = kAllAutoPowerOffOptions;
+
+    [[nodiscard]] constexpr bool supportsAutoPowerOff(int index) const noexcept {
+        return autoPowerOff && index >= 0 && index < kAutoPowerOffCount
+            && (autoPowerOffOptions & (1u << index)) != 0;
+    }
 
     bool firmwareInfo = false;
     bool codecInfo = false;
