@@ -26,12 +26,26 @@ if(NOT Qt6_FOUND)
 endif()
 
 
+# Quick Attention pauses system media through the Windows media session API
+# (C++/WinRT, part of the Windows SDK); other platforms get a no-op.
+if(WIN32 AND MSVC)
+    set(SONY_MEDIA_SESSION_SOURCES src/MediaSessionControl_win.cpp)
+    set(SONY_MEDIA_SESSION_LIBS windowsapp)
+else()
+    set(SONY_MEDIA_SESSION_SOURCES src/MediaSessionControl_stub.cpp)
+    set(SONY_MEDIA_SESSION_LIBS)
+endif()
+list(APPEND SONY_MEDIA_SESSION_SOURCES include/MediaSessionControl.h)
+
 add_executable(sony-device-center
     main.cpp
     src/DeviceCenterController.cpp
     src/DeviceBackend.cpp
     include/DeviceBackend.h
     include/DeviceCenterController.h
+    src/GlobalHotkey.cpp
+    include/GlobalHotkey.h
+    ${SONY_MEDIA_SESSION_SOURCES}
     src/I18nManager.cpp
     include/I18nManager.h
     qml.qrc
@@ -59,6 +73,7 @@ target_link_libraries(sony-device-center
         sony-protocol
         sony-transport
         Threads::Threads
+        ${SONY_MEDIA_SESSION_LIBS}
 )
 
 # The hero images are compiled in through qml.qrc. On macOS this loose copy
@@ -146,10 +161,11 @@ if(BUILD_TESTING)
             ../../tests/ui/DeviceControllerTests.cpp
             src/DeviceCenterController.cpp include/DeviceCenterController.h
             src/DeviceBackend.cpp include/DeviceBackend.h
-            src/I18nManager.cpp include/I18nManager.h)
+            src/I18nManager.cpp include/I18nManager.h
+            ${SONY_MEDIA_SESSION_SOURCES})
         target_include_directories(sony-ui-tests PRIVATE include)
         target_compile_definitions(sony-ui-tests PRIVATE SONY_DEVICE_CENTER_VERSION="${SonyDeviceCenter_VERSION}")
-        target_link_libraries(sony-ui-tests PRIVATE Qt6::Test Qt6::Gui sony-core)
+        target_link_libraries(sony-ui-tests PRIVATE Qt6::Test Qt6::Gui sony-core ${SONY_MEDIA_SESSION_LIBS})
         add_test(NAME "device-controller-worker-integration" COMMAND sony-ui-tests)
         set_tests_properties("device-controller-worker-integration" PROPERTIES TIMEOUT 25)
     endif()

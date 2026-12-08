@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QThread>
 #include <QJsonObject>
+#include <QPointer>
 #include <QString>
 #include <QVariantList>
 #include <memory>
@@ -14,6 +15,7 @@
 namespace sony::devicecenter {
 
 class DeviceBackend;
+class MediaSessionControl;
 
 class DeviceCenterController : public QObject {
     Q_OBJECT
@@ -43,6 +45,10 @@ class DeviceCenterController : public QObject {
     Q_PROPERTY(bool adaptiveVolume READ adaptiveVolume NOTIFY stateChanged)
     Q_PROPERTY(int autoPowerOff READ autoPowerOff NOTIFY stateChanged)
     Q_PROPERTY(QString heroImagePath READ heroImagePath NOTIFY stateChanged)
+    // Quick Attention: one action that switches to full ambient sound with
+    // voice focus and pauses playing media; the next one restores both.
+    Q_PROPERTY(bool quickAttention READ quickAttention NOTIFY stateChanged)
+    Q_PROPERTY(QString quickAttentionHotkey READ quickAttentionHotkey NOTIFY quickAttentionHotkeyChanged)
 
     Q_PROPERTY(bool hasAnc READ hasAnc NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool hasAmbient READ hasAmbient NOTIFY capabilitiesChanged)
@@ -90,6 +96,9 @@ public:
     [[nodiscard]] bool adaptiveVolume() const;
     [[nodiscard]] int autoPowerOff() const;
     [[nodiscard]] QString heroImagePath() const;
+    [[nodiscard]] bool quickAttention() const { return _quickAttention; }
+    [[nodiscard]] QString quickAttentionHotkey() const { return _quickAttentionHotkey; }
+    void setQuickAttentionHotkey(const QString& label);
 
     [[nodiscard]] bool hasAnc() const;
     [[nodiscard]] bool hasAmbient() const;
@@ -116,6 +125,7 @@ public:
     Q_INVOKABLE void setSpeakToChat(bool enabled);
     Q_INVOKABLE void setAdaptiveVolume(bool enabled);
     Q_INVOKABLE void setAutoPowerOff(int index);
+    Q_INVOKABLE void toggleQuickAttention();
 
     Q_INVOKABLE void setAutostart(bool enable);
     Q_INVOKABLE void setLanguage(const QString& langCode);
@@ -132,11 +142,18 @@ signals:
     void pairedDevicesChanged();
     void autostartChanged();
     void languageChanged();
+    void quickAttentionHotkeyChanged();
 
 private:
     void _applySnapshot(const QByteArray& data);
-    void _send(const QString& method, const QJsonObject& params = {});
+    bool _send(const QString& method, const QJsonObject& params = {});
+    bool _sendNoiseControl(const QString& mode, int level, bool voice);
+    void _endQuickAttention(bool resumeMedia);
+    void _runMedia(void (*action)(MediaSessionControl&));
     QThread _worker;
+    QThread _mediaThread;
+    QPointer<QObject> _mediaContext;
+    std::shared_ptr<MediaSessionControl> _media;
     DeviceBackend* _backend{nullptr};
     quint64 _generation{0};
     bool _busy{true};
@@ -166,6 +183,17 @@ private:
     int _autoPowerOff{0};
     QVariantList _pairedDevices;
     QString _currentLanguage{"en"};
+
+    bool _quickAttention{false};
+    bool _quickAttentionQueued{false};
+    QString _quickAttentionHotkey;
+    QString _restoreMode{"cancelling"};
+    int _restoreAmbientLevel{10};
+    bool _restoreFocusOnVoice{false};
+    enum class QuickAttentionStep { None, Enter, Exit };
+    QuickAttentionStep _quickAttentionStep{QuickAttentionStep::None};
+    quint64 _quickAttentionGeneration{0};
+    bool _quickAttentionFailed{false};
 
 };
 

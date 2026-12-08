@@ -158,6 +158,78 @@ private slots:
         QVERIFY2(controller.lastError().isEmpty(), qPrintable(controller.lastError()));
         QCOMPARE(lastAmbientLevel(),15);
     }
+    void quickAttentionSwitchesToAmbientAndRestores() {
+        auto transport = std::make_shared<ReplyTransport>();
+        auto service = std::make_shared<core::DeviceService>(transport);
+        service->connect(transport::DeviceAddress("11:22:33:44:55:66"),"WH-1000XM5");
+        DeviceCenterController controller(nullptr, service);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(),2000);
+        QCOMPARE(controller.noiseControlMode(),QString("cancelling"));
+        auto lastNoiseControl = [&transport]() -> std::vector<uint8_t> {
+            std::vector<uint8_t> last;
+            for (const auto& bytes : transport->sentFrames()) {
+                const auto p = protocol::FrameCodec::decode(bytes).payload;
+                if (p.size() == 7 && p[0] == 0x68 && p[1] == 0x17) last = p;
+            }
+            return last;
+        };
+
+        controller.toggleQuickAttention();
+        QVERIFY(controller.quickAttention());
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(),2000);
+        QVERIFY2(controller.lastError().isEmpty(), qPrintable(controller.lastError()));
+        QCOMPARE(controller.noiseControlMode(),QString("ambient"));
+        QCOMPARE(controller.ambientLevel(),20);
+        QVERIFY(controller.focusOnVoice());
+        QCOMPARE(int(lastNoiseControl().at(6)),20);
+
+        controller.toggleQuickAttention();
+        QVERIFY(!controller.quickAttention());
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(),2000);
+        QVERIFY2(controller.lastError().isEmpty(), qPrintable(controller.lastError()));
+        QCOMPARE(controller.noiseControlMode(),QString("cancelling"));
+    }
+    void quickAttentionPressWhileBusyRunsAfterwards() {
+        auto transport = std::make_shared<ReplyTransport>();
+        auto service = std::make_shared<core::DeviceService>(transport);
+        service->connect(transport::DeviceAddress("11:22:33:44:55:66"),"WH-1000XM5");
+        DeviceCenterController controller(nullptr, service);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(),2000);
+        controller.setEqualizerPreset(0);
+        QVERIFY(controller.busy());
+        controller.toggleQuickAttention();
+        QTRY_VERIFY_WITH_TIMEOUT(controller.quickAttention(),2000);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(),2000);
+        QCOMPARE(controller.noiseControlMode(),QString("ambient"));
+    }
+    void manualModeChangeLeavesQuickAttention() {
+        auto transport = std::make_shared<ReplyTransport>();
+        auto service = std::make_shared<core::DeviceService>(transport);
+        service->connect(transport::DeviceAddress("11:22:33:44:55:66"),"WH-1000XM5");
+        DeviceCenterController controller(nullptr, service);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(),2000);
+        controller.toggleQuickAttention();
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(),2000);
+        QVERIFY(controller.quickAttention());
+        controller.setNoiseControlOff();
+        QVERIFY(!controller.quickAttention());
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(),2000);
+        QCOMPARE(controller.noiseControlMode(),QString("off"));
+    }
+    void failedQuickAttentionIsUndone() {
+        auto transport = std::make_shared<ReplyTransport>();
+        auto service = std::make_shared<core::DeviceService>(transport);
+        service->connect(transport::DeviceAddress("11:22:33:44:55:66"),"WH-1000XM5");
+        DeviceCenterController controller(nullptr, service);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(),2000);
+        transport->simulateTimeoutOnSend();
+        controller.toggleQuickAttention();
+        QVERIFY(controller.quickAttention());
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(),3000);
+        QVERIFY(!controller.lastError().isEmpty());
+        QVERIFY(!controller.quickAttention());
+        QCOMPARE(controller.noiseControlMode(),QString("cancelling"));
+    }
     void destructionDrainsWorkerAndCallbacks() {
         auto service = std::make_shared<SlowService>();
         auto controller = std::make_unique<DeviceCenterController>(nullptr,service);
