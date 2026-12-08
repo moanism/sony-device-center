@@ -1,5 +1,6 @@
 #include "DeviceCenterController.h"
 #include "DeviceBackend.h"
+#include "MediaSessionControl.h"
 #include <QJsonDocument>
 #include <QJsonArray>
 #include "I18nManager.h"
@@ -41,12 +42,42 @@ DeviceCenterController::DeviceCenterController(QObject* parent, std::shared_ptr<
         emit pairedDevicesChanged();
     });
     connect(_backend, &DeviceBackend::error, this, [this](const QString& error, quint64 generation) {
+        if (generation == _quickAttentionGeneration && _quickAttentionStep != QuickAttentionStep::None) {
+            _quickAttentionFailed = true;
+            if (_quickAttentionStep == QuickAttentionStep::Enter) {
+                // The headphones never switched, so undo the media pause too.
+                _quickAttention = false;
+                _runMedia([](MediaSessionControl& m) { m.resumePaused(); });
+            } else {
+                // Restore failed: stay in Quick Attention so the next press retries.
+                _quickAttention = true;
+            }
+        }
         if (generation == _generation) { _lastError = error; emit stateChanged(); }
     });
     connect(_backend, &DeviceBackend::completed, this, [this](quint64 generation) {
-        if (generation == _generation) { _busy = false; emit stateChanged(); }
+        if (generation == _quickAttentionGeneration && _quickAttentionStep != QuickAttentionStep::None) {
+            // Resume playback only once the headphones have left ambient mode,
+            // so music never plays over the conversation.
+            if (_quickAttentionStep == QuickAttentionStep::Exit && !_quickAttentionFailed)
+                _runMedia([](MediaSessionControl& m) { m.resumePaused(); });
+            _quickAttentionStep = QuickAttentionStep::None;
+        }
+        if (generation == _generation) {
+            _busy = false; emit stateChanged();
+            if (_quickAttentionQueued) { _quickAttentionQueued = false; toggleQuickAttention(); }
+        }
     });
     _worker.start();
+
+    // Media sessions are queried on their own thread: the OS calls block, and
+    // running them in order keeps a quick pause/resume pair from overtaking.
+    _media = std::make_shared<MediaSessionControl>();
+    auto* mediaContext = new QObject;
+    mediaContext->moveToThread(&_mediaThread);
+    connect(&_mediaThread, &QThread::finished, mediaContext, &QObject::deleteLater);
+    _mediaContext = mediaContext;
+    _mediaThread.start();
 }
 DeviceCenterController::~DeviceCenterController() {
     _backend->requestStop();
@@ -56,14 +87,30 @@ DeviceCenterController::~DeviceCenterController() {
     // stop request and the worker observing it. No GUI events are re-entered.
     while (!stopped.tryAcquire(1, 20)) _backend->cancelPending();
     _worker.quit(); _worker.wait();
+    // The media helper holds OS references that belong to its thread, so its
+    // last owner is a task on that thread.
+    // Posted events run in order, so the release happens before the thread
+    // is asked to quit; quitting directly could drop the pending release.
+    if (_mediaContext && _mediaThread.isRunning()) {
+        QMetaObject::invokeMethod(_mediaContext.data(), [media = std::move(_media)]() mutable { media.reset(); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(_mediaContext.data(), [] { QThread::currentThread()->quit(); }, Qt::QueuedConnection);
+    } else {
+        _mediaThread.quit();
+    }
+    if (!_mediaThread.wait(3000)) qWarning("Media session thread did not stop in time");
 }
-void DeviceCenterController::_send(const QString& method, const QJsonObject& params) {
-    if (_busy && method != "disconnect") return;
+void DeviceCenterController::_runMedia(void (*action)(MediaSessionControl&)) {
+    if (!_mediaContext || !_media) return;
+    QMetaObject::invokeMethod(_mediaContext.data(), [media = _media, action] { action(*media); }, Qt::QueuedConnection);
+}
+bool DeviceCenterController::_send(const QString& method, const QJsonObject& params) {
+    if (_busy && method != "disconnect") return false;
     if (method == "disconnect") _backend->cancelPending();
     _busy = true; _lastError.clear(); const auto generation = ++_generation;
     emit stateChanged();
     const auto bytes = QJsonDocument(QJsonObject{{"method",method},{"params",params}}).toJson(QJsonDocument::Compact);
     QMetaObject::invokeMethod(_backend, [backend = _backend, bytes, generation] { backend->command(bytes, generation); }, Qt::QueuedConnection);
+    return true;
 }
 void DeviceCenterController::_applySnapshot(const QByteArray& data) {
     const auto s = QJsonDocument::fromJson(data).object();
@@ -71,6 +118,7 @@ void DeviceCenterController::_applySnapshot(const QByteArray& data) {
     _connectionState = s.value("connectionState").toString("disconnected");
     if (s.contains("name")) _deviceName = s.value("name").toString();
     if (s.contains("address")) _deviceAddress = s.value("address").toString();
+    if (!_connected && _quickAttention) _endQuickAttention(false);
     if (!s.contains("features")) {
         _batteryLevel = -1; _noiseControlMode = "unknown";
         _batteryLeft = _batteryRight = _batteryCase = -1;
@@ -167,11 +215,66 @@ QVariantList DeviceCenterController::autoPowerOffOptions() const {
 
 QVariantList DeviceCenterController::pairedDevices() const { return _pairedDevices; }
 
-void DeviceCenterController::setAnc(bool enabled) { _send("anc", {{"enabled",enabled}}); }
+void DeviceCenterController::setAnc(bool enabled) {
+    if (_send("anc", {{"enabled",enabled}})) _endQuickAttention(false);
+}
 void DeviceCenterController::setAmbient(int level, bool voice) {
     if (level < 1 || level > 20) level = _lastAmbientLevel;
     _lastAmbientLevel = level;
-    _send("ambient", {{"level",level},{"focusOnVoice",voice}});
+    if (_send("ambient", {{"level",level},{"focusOnVoice",voice}})) _endQuickAttention(false);
+}
+bool DeviceCenterController::_sendNoiseControl(const QString& mode, int level, bool voice) {
+    if (mode == "ambient") {
+        if (level < 1 || level > 20) level = _lastAmbientLevel;
+        return _send("ambient", {{"level",level},{"focusOnVoice",voice}});
+    }
+    return _send("anc", {{"enabled", mode != "off"}});
+}
+void DeviceCenterController::toggleQuickAttention() {
+    if (!_connected || !hasAmbient()) return;
+    if (_busy) {
+        // Run once the current command finishes; a second press cancels it.
+        _quickAttentionQueued = !_quickAttentionQueued;
+        return;
+    }
+    if (!_quickAttention) {
+        const QString mode = _noiseControlMode == "unknown" ? QStringLiteral("cancelling") : _noiseControlMode;
+        const int level = (_ambientLevel >= 1 && _ambientLevel <= 20) ? _ambientLevel : _lastAmbientLevel;
+        const bool voice = _focusOnVoice;
+        const bool canFocus = _capabilities.value("focusOnVoice").toBool();
+        if (!_send("ambient", {{"level",20},{"focusOnVoice",canFocus}})) return;
+        _restoreMode = mode;
+        _restoreAmbientLevel = level;
+        _restoreFocusOnVoice = voice;
+        _quickAttention = true;
+        _quickAttentionStep = QuickAttentionStep::Enter;
+        _quickAttentionGeneration = _generation;
+        _quickAttentionFailed = false;
+        // Pause right away rather than after the ACK: someone is talking now.
+        _runMedia([](MediaSessionControl& m) { m.pausePlaying(); });
+    } else {
+        if (!_sendNoiseControl(_restoreMode, _restoreAmbientLevel, _restoreFocusOnVoice)) return;
+        _quickAttention = false;
+        _quickAttentionStep = QuickAttentionStep::Exit;
+        _quickAttentionGeneration = _generation;
+        _quickAttentionFailed = false;
+    }
+    emit stateChanged();
+}
+void DeviceCenterController::_endQuickAttention(bool resumeMedia) {
+    // Leaves Quick Attention without sending anything to the headphones, used
+    // when the user picks a mode by hand or the headset disconnects.
+    if (!_quickAttention && _quickAttentionStep == QuickAttentionStep::None) return;
+    _quickAttention = false;
+    _quickAttentionQueued = false;
+    _quickAttentionStep = QuickAttentionStep::None;
+    if (resumeMedia) _runMedia([](MediaSessionControl& m) { m.resumePaused(); });
+    else _runMedia([](MediaSessionControl& m) { m.forget(); });
+}
+void DeviceCenterController::setQuickAttentionHotkey(const QString& label) {
+    if (label == _quickAttentionHotkey) return;
+    _quickAttentionHotkey = label;
+    emit quickAttentionHotkeyChanged();
 }
 void DeviceCenterController::setNoiseControlOff() { setAnc(false); }
 void DeviceCenterController::setEqualizerPreset(int preset) { _send("eqPreset", {{"preset",preset}}); }

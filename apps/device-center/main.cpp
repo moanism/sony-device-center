@@ -5,6 +5,7 @@
 #include <QIcon>
 
 #include "DeviceCenterController.h"
+#include "GlobalHotkey.h"
 
 int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
@@ -28,6 +29,12 @@ int main(int argc, char *argv[]) {
     app.setWindowIcon(QIcon(":/resources/brand/app-icon.png"));
 
     sony::devicecenter::DeviceCenterController controller;
+
+    // Quick Attention works from anywhere, even while another app has focus.
+    sony::devicecenter::GlobalHotkey quickAttentionHotkey;
+    QObject::connect(&quickAttentionHotkey, &sony::devicecenter::GlobalHotkey::activated,
+                     &controller, &sony::devicecenter::DeviceCenterController::toggleQuickAttention);
+    controller.setQuickAttentionHotkey(quickAttentionHotkey.label());
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("controller", &controller);

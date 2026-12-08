@@ -124,7 +124,8 @@ ApplicationWindow {
         github:     "M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22",
         heart:      "M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z",
         info:       "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 16v-4 M12 8h.01",
-        externalLink: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6 M15 3h6v6 M10 14L21 3"
+        externalLink: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6 M15 3h6v6 M10 14L21 3",
+        talk:       "M20.5 11.5a8.5 8 0 0 1-12.2 7.2L3.5 20l1.4-4.1a7.7 7.7 0 0 1-.9-4.4A8.5 8 0 0 1 12 3.5a8.5 8 0 0 1 8.5 8z M8.5 11.5h.01 M12 11.5h.01 M15.5 11.5h.01"
     })
 
     // ==========================================================
@@ -1101,6 +1102,20 @@ ApplicationWindow {
                                     active: controller.noiseControlMode === "off"
                                     onClicked: controller.setNoiseControlOff()
                                 }
+                            }
+
+                            // Quick Attention: hear someone without taking the headphones off.
+                            PillButton {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.topMargin: 14
+                                visible: controller.hasAmbient
+                                enabled: controller.connected
+                                text: (controller.quickAttention ? "Back to music" : "Talk to someone")
+                                      + (controller.quickAttentionHotkey !== "" ? "  ·  " + controller.quickAttentionHotkey : "")
+                                glyphPath: window.icons.talk
+                                tint: window.ambientWarm
+                                active: controller.quickAttention
+                                onClicked: controller.toggleQuickAttention()
                             }
 
                             // Secondary: a link to another screen, not a fourth mode.
