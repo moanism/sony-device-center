@@ -1742,7 +1742,13 @@ ApplicationWindow {
                                     Text {
                                         textFormat: Text.PlainText
                                         Layout.fillWidth: true
-                                        text: !controller.hasAutoPowerOff ? "Not supported" : "Shut down after idle or removal"
+                                        // Readback state, so a hardware test shows whether the
+                                        // headset answered. The error keeps the raw reply bytes.
+                                        readonly property var status: controller.featureStatus.autoPowerOff
+                                        text: !controller.hasAutoPowerOff ? "Not supported"
+                                            : controller.connected && status && status.availability === "valid" ? "Shut down after idle or removal"
+                                            : controller.connected && status && status.error ? "Could not read setting: " + status.error
+                                            : "State unknown — waiting for device"
                                         color: window.txtFaint
                                         font.pixelSize: 11
                                         wrapMode: Text.WordWrap
